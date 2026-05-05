@@ -6,7 +6,14 @@ from langchain_openai import ChatOpenAI
 
 load_dotenv()
 
-def get_llm(temperature: float = 0.2) -> ChatOpenAI:
+def get_llm(temperature: float = 0.2, max_tokens: int = 800) -> ChatOpenAI:
+    """
+    Get a configured LLM instance optimized for speed.
+    
+    Args:
+        temperature: Lower = faster, more deterministic
+        max_tokens: Token limit reduces generation time significantly
+    """
     api_key = os.getenv("OPENAI_API_KEY", "")
     model   = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
@@ -19,5 +26,7 @@ def get_llm(temperature: float = 0.2) -> ChatOpenAI:
     return ChatOpenAI(
         model=model,
         temperature=temperature,
+        max_tokens=max_tokens,
+        timeout=30,  # Prevent hanging requests
         openai_api_key=api_key,
     )

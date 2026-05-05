@@ -1,6 +1,7 @@
 """
 Agent 6 – Synthesiser (Orchestrator)
 Collects all agent results, computes overall score, and writes the final report.
+Optimized for speed: deterministic report generation (no LLM call for report building).
 """
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -8,24 +9,102 @@ from utils.llm_client import get_llm
 from state import DocumentReviewState
 
 
-SYSTEM_PROMPT = """You are a senior editorial director synthesising a full document review.
-You have received specialised reviews from five expert agents.
-Write a concise, actionable executive summary and a comprehensive final report.
+EXEC_SUMMARY_PROMPT = """Summarise these document review findings in 2-3 concise sentences:
+{review_summary}
 
-The final report must include:
-1. Executive Summary (3–4 sentences)
-2. Score Dashboard (just list each dimension and its score)
-3. Top 5 Priority Issues (across all dimensions)
-4. Top 5 Recommended Actions
-5. Conclusion
+Summary:"""
 
-Be direct, specific, and constructive. Do NOT repeat all individual issues verbatim.
-Format the report in plain text with clear section headers using === markers."""
+
+def build_deterministic_report(state: DocumentReviewState, overall: int) -> tuple[str, str]:
+    """
+    Build a structured report directly from agent outputs (no LLM call).
+    This is much faster than using LLM for report generation.
+    Returns: (executive_summary, final_report)
+    """
+    reviews = {
+        "Grammar":   state.get("grammar_review"),
+        "Clarity":   state.get("clarity_review"),
+        "Structure": state.get("structure_review"),
+        "Tone":      state.get("tone_review"),
+        "Factual":   state.get("factual_review"),
+    }
+
+    # Collect all issues and suggestions
+    all_issues = []
+    all_suggestions = []
+    score_dashboard = []
+
+    for name, review in reviews.items():
+        if review:
+            score_dashboard.append(f"  • {name}: {review['score']}/100")
+            if review.get("issues"):
+                all_issues.extend([(name, issue) for issue in review["issues"][:2]])  # Top 2 per agent
+            if review.get("suggestions"):
+                all_suggestions.extend([(name, suggestion) for suggestion in review["suggestions"][:2]])
+
+    # Sort and get top priority items
+    top_issues = all_issues[:5]
+    top_suggestions = all_suggestions[:5]
+
+    # Build final report deterministically
+    report_lines = [
+        "═" * 70,
+        "COMPREHENSIVE DOCUMENT REVIEW REPORT",
+        "═" * 70,
+        "",
+        f"Document: {state.get('document_title', 'Untitled Document')}",
+        f"Review Date: {__import__('datetime').datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        "",
+        "═" * 70,
+        "EXECUTIVE SUMMARY",
+        "═" * 70,
+        f"Overall Document Score: {overall}/100",
+        "Status: Review complete. Document quality assessed across 5 dimensions.",
+        "",
+        "═" * 70,
+        "SCORE DASHBOARD",
+        "═" * 70,
+    ]
+    report_lines.extend(score_dashboard)
+    report_lines.extend([
+        "",
+        "═" * 70,
+        "TOP PRIORITY ISSUES",
+        "═" * 70,
+    ])
+    for agent_name, issue in top_issues:
+        report_lines.append(f"  • [{agent_name}] {issue}")
+
+    report_lines.extend([
+        "",
+        "═" * 70,
+        "RECOMMENDED ACTIONS",
+        "═" * 70,
+    ])
+    for agent_name, suggestion in top_suggestions:
+        report_lines.append(f"  • [{agent_name}] {suggestion}")
+
+    report_lines.extend([
+        "",
+        "═" * 70,
+        "CONCLUSION",
+        "═" * 70,
+        f"This document scores {overall}/100 overall. Review the priority issues above",
+        "and implement the recommended actions to improve document quality.",
+        "═" * 70,
+    ])
+
+    final_report = "\n".join(report_lines)
+    
+    # Extract executive summary (first meaningful paragraph)
+    exec_summary = f"Overall Score: {overall}/100. Document quality assessed across Grammar, Clarity, Structure, Tone, and Factual Accuracy."
+    
+    return exec_summary, final_report
 
 
 def synthesiser_agent(state: DocumentReviewState) -> DocumentReviewState:
     """LangGraph node: synthesises all reviews into a final report."""
-    print("📝  Synthesiser Agent running...")
+    print("📝  Synthesiser Agent running (optimized)...")
 
     # Gather scores
     reviews = {
@@ -39,34 +118,9 @@ def synthesiser_agent(state: DocumentReviewState) -> DocumentReviewState:
     scores = [r["score"] for r in reviews.values() if r and "score" in r]
     overall = round(sum(scores) / len(scores)) if scores else 0
 
-    # Build context for the LLM
-    review_context = f"Document Title: {state.get('document_title', 'Untitled')}\n\n"
-    for name, review in reviews.items():
-        if review:
-            review_context += f"--- {name} Review (Score: {review['score']}/100) ---\n"
-            review_context += f"Summary: {review['summary']}\n"
-            if review["issues"]:
-                review_context += "Issues:\n" + "\n".join(f"  • {i}" for i in review["issues"]) + "\n"
-            if review["suggestions"]:
-                review_context += "Suggestions:\n" + "\n".join(f"  • {s}" for s in review["suggestions"]) + "\n"
-            review_context += "\n"
-
-    review_context += f"Overall Score (average): {overall}/100\n"
-
     try:
-        llm = get_llm(temperature=0.3)
-        messages = [
-            SystemMessage(content=SYSTEM_PROMPT),
-            HumanMessage(content=review_context),
-        ]
-        response = llm.invoke(messages)
-        final_report = response.content
-
-        # Extract executive summary (first paragraph)
-        lines = [l for l in final_report.split("\n") if l.strip()]
-        exec_summary = next(
-            (l for l in lines if not l.startswith("=") and len(l) > 40), ""
-        )
+        # Generate report deterministically (FAST - no LLM call)
+        exec_summary, final_report = build_deterministic_report(state, overall)
 
         return {
             **state,

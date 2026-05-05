@@ -33,7 +33,7 @@ def factual_agent(state: DocumentReviewState) -> DocumentReviewState:
     print("🔬  Factual Agent running...")
 
     try:
-        llm = get_llm(temperature=0.1)
+        llm = get_llm(temperature=0.1, max_tokens=500)
         messages = [
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(content=f"Document to review:\n\n{state['document_text']}"),
