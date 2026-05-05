@@ -54,9 +54,7 @@ async def review_document(file: UploadFile = File(...), document_title: Optional
     The document will be converted to text using OCR (pytesseract) before review.
     Results are cached by document content hash to avoid redundant processing.
     """
-    print(f"DEBUG: Received request for file: {file.filename}, content_type: {file.content_type}")
     if file.content_type != "application/pdf":
-        print(f"DEBUG: Invalid file type received: {file.content_type}")
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
     temp_file_path = None
@@ -66,11 +64,9 @@ async def review_document(file: UploadFile = File(...), document_title: Optional
         await file.seek(0)
         content = await file.read()
         doc_hash = compute_document_hash(content)
-        print(f"DEBUG: Document hash: {doc_hash}")
 
         # ── Check cache first ──────────────────────────────────
         if doc_hash in document_cache:
-            print(f"DEBUG: Cache HIT for document hash {doc_hash}. Returning cached result.")
             cached_result = document_cache[doc_hash]
             response_data = {
                 "overall_score": cached_result["overall_score"],
@@ -85,35 +81,27 @@ async def review_document(file: UploadFile = File(...), document_title: Optional
             }
             return DocumentReviewResponse(**response_data)
 
-        print(f"DEBUG: Cache MISS for document hash {doc_hash}. Processing document...")
         document_text = ""
 
         # Save the uploaded PDF to a temporary file for OCR processing
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
             tmp.write(content)
             temp_file_path = tmp.name
-        print(f"DEBUG: Saved temporary PDF to: {temp_file_path}")
 
         # Convert PDF to images
-        print("DEBUG: Converting PDF to images...")
         images = convert_from_path(temp_file_path)
-        print(f"DEBUG: Converted {len(images)} pages to images.")
 
         # Extract text from each image using Tesseract OCR (ONLY ONCE)
-        print("DEBUG: Extracting text from images using Tesseract OCR...")
         for i, image in enumerate(images):
             text = pytesseract.image_to_string(image)
             document_text += text + "\n"
-        print(f"DEBUG: Extracted text length: {len(document_text)} characters.")
 
         if not document_text.strip():
-            print("DEBUG: No text extracted from PDF.")
             raise HTTPException(status_code=400, detail="Could not extract text from the PDF. Ensure it's not an image-only PDF without embedded text, or that Tesseract is properly configured.")
 
         # Determine document title
         if document_title is None:
             document_title = os.path.splitext(file.filename)[0] if file.filename else "Untitled Document"
-        print(f"DEBUG: Document title set to: {document_title}")
 
         initial_state: DocumentReviewState = {
             "document_text":    document_text,
@@ -130,12 +118,9 @@ async def review_document(file: UploadFile = File(...), document_title: Optional
             "errors":           [],
             "messages":         [],
         }
-        print(f"DEBUG: Initial state prepared. Keys: {initial_state.keys()}")
-        print(f"DEBUG: Calling review_graph.invoke with initial state...")
 
         # Pass the SAME extracted document_text to all agents via state
         final_state = review_graph.invoke(initial_state)
-        print("DEBUG: review_graph.invoke completed.")
 
         response_data = {
             "overall_score": final_state.get("overall_score"),
@@ -148,22 +133,17 @@ async def review_document(file: UploadFile = File(...), document_title: Optional
             "factual_review": final_state.get("factual_review"),
             "errors": final_state.get("errors", []),
         }
-        print("DEBUG: Response data prepared.")
 
         # ── Store in cache ────────────────────────────────────
         document_cache[doc_hash] = response_data
-        print(f"DEBUG: Stored result in cache for hash {doc_hash}")
 
         return DocumentReviewResponse(**response_data)
     except HTTPException:
-        print("DEBUG: Re-raising HTTPException.")
         raise # Re-raise FastAPI HTTPExceptions
     except Exception as e:
-        print(f"ERROR: Review pipeline failed with an unexpected exception: {e}")
         traceback.print_exc() # Print full traceback to console
         raise HTTPException(status_code=500, detail=f"Review pipeline failed: {str(e)}")
     finally:
         # Clean up the temporary file
         if temp_file_path and os.path.exists(temp_file_path):
             os.remove(temp_file_path)
-            print(f"DEBUG: Cleaned up temporary file: {temp_file_path}")
