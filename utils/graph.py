@@ -1,25 +1,17 @@
 """
 LangGraph multi-agent document review pipeline.
 
-Graph topology (user requested flow):
+Graph topology (optimized for maximum parallelism):
 
             ┌──────────────┐
             │ document_text│
             └──────┬───────┘
                    │
-        ┌──────────┼──────────┐
-        │          │          │
-   Grammar     Clarity     Tone  (parallel group 1)
-        │          │          │
-        └──────────┴──────────┘
-                   │
-                   ▼
-                   │
-        ┌──────────┼──────────┐
-        │          │          │
-   Structure   Factual   (parallel group 2)
-        │          │          │
-        └──────────┴──────────┘
+        ┌──────────┼──────────┬─────────┬──────────┐
+        │          │          │         │          │
+   Grammar     Clarity     Tone    Structure   Factual  (ALL in parallel)
+        │          │          │         │          │
+        └──────────┴──────────┴─────────┴──────────┘
                    │
                    ▼
             Synthesiser Agent (Summary & Scoring)
@@ -43,7 +35,7 @@ from agents.synthesiser_agent import synthesiser_agent
 
 
 def build_review_graph() -> StateGraph:
-    """Construct and compile the LangGraph review pipeline with the new flow."""
+    """Construct and compile the LangGraph review pipeline with maximum parallelism."""
 
     graph = StateGraph(DocumentReviewState)
 
@@ -61,29 +53,19 @@ def build_review_graph() -> StateGraph:
     # ── Add a dummy 'start_review' node for fan-out ─────────────────
     graph.add_node("start_review", lambda state: {})
 
-    # ── Parallel Group 1: Grammar, Clarity, Tone ────────────────────
-    # From 'start_review', transition to the first set of parallel agents
+    # ── Parallel Execution: All 5 agents run in parallel ──────────────
+    # From 'start_review', all agents start simultaneously
     graph.add_edge("start_review", "grammar_agent")
     graph.add_edge("start_review", "clarity_agent")
     graph.add_edge("start_review", "tone_agent")
+    graph.add_edge("start_review", "structure_agent")
+    graph.add_edge("start_review", "factual_agent")
 
-    # Create a join node for the first parallel group
-    # This node doesn't perform any action but waits for all incoming edges
-    # before transitioning to the next stage.
-    graph.add_node("join_group1", lambda state: {}) # Dummy node for merging
-
-    # All agents from Parallel Group 1 transition to 'join_group1'
-    graph.add_edge("grammar_agent", "join_group1")
-    graph.add_edge("clarity_agent", "join_group1")
-    graph.add_edge("tone_agent", "join_group1")
-
-    # ── Parallel Group 2: Structure, Factual ────────────────────────
-    # From 'join_group1', transition to the second set of parallel agents
-    graph.add_edge("join_group1", "structure_agent")
-    graph.add_edge("join_group1", "factual_agent")
-
-    # All agents from Parallel Group 2 transition to the Synthesiser
-    # The Synthesiser node acts as the join point for this group
+    # ── All agents transition to Synthesiser ────────────────────────
+    # The Synthesiser waits for all 5 agents to complete before running
+    graph.add_edge("grammar_agent", "synthesiser_agent")
+    graph.add_edge("clarity_agent", "synthesiser_agent")
+    graph.add_edge("tone_agent", "synthesiser_agent")
     graph.add_edge("structure_agent", "synthesiser_agent")
     graph.add_edge("factual_agent", "synthesiser_agent")
 
