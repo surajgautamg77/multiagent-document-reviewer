@@ -64,7 +64,7 @@ env/
 ENV/
 .venv/
 
-# IDEs and editors
+# IDEs and editors uvicorn api:app --reload
 
 .vscode/
 .idea/
